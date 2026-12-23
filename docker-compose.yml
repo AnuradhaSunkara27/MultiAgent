@@ -1,0 +1,60 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: ecommerce_postgres
+    restart: always
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: ecommerce_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts/create_readonly_user.sql:/docker-entrypoint-initdb.d/01_readonly_user.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d ecommerce_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build: .
+    container_name: ecommerce_api
+    restart: always
+    command: uvicorn app.api.main:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/ecommerce_db
+      - READONLY_DATABASE_URL=postgresql://readonly_user:readonly_pass@postgres:5432/ecommerce_db
+      - USE_SQLITE_FALLBACK=false
+      - LLM_PROVIDER=mock
+      - AWS_REGION=us-east-1
+      - API_HOST=0.0.0.0
+      - API_PORT=8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  frontend:
+    build: .
+    container_name: ecommerce_frontend
+    restart: always
+    command: streamlit run frontend/streamlit_app.py --server.port 8501 --server.address 0.0.0.0
+    ports:
+      - "8501:8501"
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@postgres:5432/ecommerce_db
+      - READONLY_DATABASE_URL=postgresql://readonly_user:readonly_pass@postgres:5432/ecommerce_db
+      - USE_SQLITE_FALLBACK=false
+      - LLM_PROVIDER=mock
+      - API_HOST=api
+      - API_PORT=8000
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
